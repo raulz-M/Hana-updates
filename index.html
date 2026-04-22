@@ -1,0 +1,950 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"/>
+  <title>HANA</title>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Syne:wght@400;700;800&display=swap" rel="stylesheet"/>
+  <style>
+    :root {
+      --bg:#0a0a0f; --surface:#111118; --border:#1e1e2e;
+      --fg:#e2e2f0; --muted:#4a4a6a;
+      --accent:#7c6af7; --accent2:#f76af0; --green:#6af7b4;
+      --warn:#f7c26a; --danger:#f76a7c;
+      --glow:rgba(124,106,247,0.15);
+      --mono:'Space Mono',monospace; --display:'Syne',sans-serif;
+    }
+    *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+    html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--fg);font-family:var(--mono);font-size:13px}
+
+    /* LAYOUT */
+    .shell{display:grid;grid-template-rows:52px 1fr 56px;height:100vh;position:relative}
+
+    /* HEADER */
+    header{display:flex;align-items:center;justify-content:space-between;
+      padding:0 14px;border-bottom:1px solid var(--border);
+      background:rgba(10,10,15,0.98);position:relative;z-index:10}
+    .hl{display:flex;align-items:center;gap:10px}
+    .logo{font-family:var(--display);font-size:18px;font-weight:800;letter-spacing:0.08em;
+      background:linear-gradient(135deg,var(--accent),var(--accent2));
+      -webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text}
+    .logo-sub{font-size:8px;color:var(--muted);letter-spacing:0.15em;margin-top:-2px}
+    .pulse{width:7px;height:7px;border-radius:50%;background:var(--green);
+      box-shadow:0 0 6px var(--green);animation:pulse 2s ease-in-out infinite;flex-shrink:0}
+    @keyframes pulse{0%,100%{opacity:1}50%{opacity:.3}}
+    #hstatus{font-size:9px;color:var(--muted);letter-spacing:0.06em;text-align:center;flex:1}
+    .hr{display:flex;gap:5px}
+    .btn{background:transparent;border:1px solid var(--border);color:var(--muted);
+      padding:4px 8px;border-radius:5px;cursor:pointer;font-family:var(--mono);font-size:9px;
+      letter-spacing:0.05em;transition:all .2s;-webkit-appearance:none}
+    .btn:active{background:var(--border)}
+    .btn.accent{border-color:rgba(124,106,247,.4);color:var(--accent)}
+    .btn.danger{border-color:rgba(247,106,124,.3);color:var(--danger)}
+
+    /* QUICK ACTION BAR */
+    .quick-bar{display:flex;gap:6px;overflow-x:auto;padding:8px 14px;
+      border-bottom:1px solid var(--border);background:var(--surface);
+      scrollbar-width:none}
+    .quick-bar::-webkit-scrollbar{display:none}
+    .qa{flex-shrink:0;background:var(--border);border:none;color:var(--fg);
+      padding:5px 10px;border-radius:20px;font-family:var(--mono);font-size:10px;
+      cursor:pointer;transition:all .2s;white-space:nowrap}
+    .qa:active{background:var(--accent);color:var(--bg)}
+
+    /* CHAT */
+    .chat{display:flex;flex-direction:column;overflow:hidden;position:relative}
+    #stream{flex:1;overflow-y:auto;padding:14px 14px 6px;scroll-behavior:smooth;
+      -webkit-overflow-scrolling:touch}
+    #stream::-webkit-scrollbar{width:2px}
+    #stream::-webkit-scrollbar-thumb{background:var(--border)}
+
+    .msg{display:flex;gap:8px;align-items:flex-start;margin-bottom:14px;
+      animation:msgIn .2s ease-out}
+    @keyframes msgIn{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
+    .badge{min-width:40px;text-align:center;font-size:8px;letter-spacing:0.1em;
+      padding:3px 4px;border-radius:4px;margin-top:2px;flex-shrink:0;
+      font-family:var(--display);font-weight:700}
+    .badge.user{border:1px solid rgba(124,106,247,.4);color:var(--accent)}
+    .badge.hana{border:1px solid rgba(247,106,240,.4);color:var(--accent2)}
+    .badge.sys{border:1px solid rgba(247,194,106,.3);color:var(--warn)}
+    .bubble{flex:1;border:1px solid var(--border);border-radius:8px;padding:9px 11px;
+      line-height:1.6;background:rgba(255,255,255,.01);word-break:break-word}
+    .bubble.user{background:rgba(124,106,247,.04);border-color:rgba(124,106,247,.15)}
+    .bubble.sys{background:rgba(247,194,106,.03);border-color:rgba(247,194,106,.15);font-size:11px}
+    .bubble code{color:var(--green);font-family:var(--mono);font-size:11px}
+    .bubble pre{background:#070710;border:1px solid var(--border);border-radius:5px;
+      padding:8px;overflow-x:auto;margin:6px 0;font-size:10px}
+    .bubble strong{color:var(--fg)}
+    .cursor{display:inline-block;width:6px;height:12px;background:var(--accent2);
+      margin-left:1px;vertical-align:text-bottom;animation:blink .7s steps(1) infinite}
+    @keyframes blink{0%,100%{opacity:1}50%{opacity:0}}
+    
+    const UPDATE_URL = 'https://raulz-M.github.io/hana-updates/index.html';
+const CURRENT_VERSION = '4.0';
+
+async function checkForUpdates() {
+  try {
+    const res = await fetch(UPDATE_URL);
+    const data = await res.json();
+    if (data.version !== CURRENT_VERSION) {
+      sys(`⬆ Update available: v${data.version}. Downloading…`);
+      bridge('downloadUpdate', data.url, 'index.html');
+    }
+  } catch {}
+}
+
+// Check on boot and every 6 hours
+setTimeout(checkForUpdates, 5000);
+setInterval(checkForUpdates, 6 * 60 * 60 * 1000);
+    
+    /* FOOTER */
+    footer{display:flex;align-items:center;gap:8px;padding:0 12px;
+      border-top:1px solid var(--border);background:rgba(10,10,15,.98)}
+    .prompt-wrap{flex:1;display:flex;align-items:center;gap:6px;
+      border:1px solid var(--border);border-radius:20px;padding:0 12px;
+      transition:border-color .2s;background:var(--surface)}
+    .prompt-wrap:focus-within{border-color:var(--accent)}
+    #prompt{flex:1;background:transparent;border:none;color:var(--fg);
+      font-family:var(--mono);font-size:13px;outline:none;
+      padding:10px 0;caret-color:var(--accent2)}
+    #prompt::placeholder{color:var(--muted);opacity:.5}
+    #btnMic{background:transparent;border:1px solid var(--border);color:var(--muted);
+      width:36px;height:36px;border-radius:50%;cursor:pointer;font-size:16px;
+      display:flex;align-items:center;justify-content:center;flex-shrink:0;transition:all .2s}
+    #btnMic.listening{border-color:var(--danger);color:var(--danger);
+      box-shadow:0 0 12px rgba(247,106,124,.3);animation:micPulse 1s ease-in-out infinite}
+    @keyframes micPulse{0%,100%{transform:scale(1)}50%{transform:scale(1.1)}}
+    #btnSend{background:var(--accent);border:none;color:white;
+      width:36px;height:36px;border-radius:50%;cursor:pointer;font-size:16px;
+      display:flex;align-items:center;justify-content:center;flex-shrink:0}
+    #btnSend:active{background:var(--accent2)}
+
+    /* PANEL OVERLAY */
+    #panel{position:fixed;top:0;right:-100%;width:82%;max-width:300px;height:100%;
+      background:var(--surface);border-left:1px solid var(--border);z-index:100;
+      transition:right .3s cubic-bezier(.4,0,.2,1);overflow-y:auto;
+      -webkit-overflow-scrolling:touch;padding-bottom:20px}
+    #panel.open{right:0}
+    #panelOverlay{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:99;
+      display:none;backdrop-filter:blur(2px)}
+    #panelOverlay.show{display:block}
+    .panel-header{display:flex;align-items:center;justify-content:space-between;
+      padding:14px 16px;border-bottom:1px solid var(--border);
+      font-family:var(--display);font-size:14px;font-weight:700;color:var(--accent)}
+    .pb-section{border-bottom:1px solid var(--border);padding:14px 16px}
+    .pb-title{font-family:var(--display);font-size:8px;font-weight:700;
+      letter-spacing:0.2em;color:var(--muted);text-transform:uppercase;margin-bottom:10px}
+    .pb-row{display:flex;justify-content:space-between;align-items:center;padding:6px 0}
+    .pb-label{font-size:11px;color:var(--fg)}
+    .toggle{width:42px;height:22px;background:var(--border);border-radius:11px;
+      position:relative;cursor:pointer;transition:background .2s;border:none;flex-shrink:0}
+    .toggle.on{background:var(--accent)}
+    .toggle::after{content:'';position:absolute;top:3px;left:3px;width:16px;height:16px;
+      border-radius:50%;background:white;transition:left .2s}
+    .toggle.on::after{left:23px}
+    .ctrl-btn{width:100%;background:var(--border);border:none;color:var(--fg);
+      padding:8px;border-radius:6px;font-family:var(--mono);font-size:11px;
+      cursor:pointer;margin:3px 0;text-align:left;transition:background .15s}
+    .ctrl-btn:active{background:var(--accent);color:var(--bg)}
+    select{width:100%;background:var(--bg);border:1px solid var(--border);
+      color:var(--fg);font-family:var(--mono);font-size:11px;padding:6px;
+      border-radius:5px;outline:none}
+    textarea.notes{width:100%;min-height:80px;background:transparent;
+      border:1px solid var(--border);color:var(--fg);font-family:var(--mono);
+      font-size:11px;padding:7px;border-radius:5px;resize:vertical}
+    textarea.notes:focus{outline:none;border-color:var(--accent)}
+
+    /* INFO CARDS */
+    .info-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px}
+    .info-card{background:var(--border);border-radius:6px;padding:8px;text-align:center}
+    .info-val{font-size:18px;font-weight:700;color:var(--accent);font-family:var(--display)}
+    .info-lbl{font-size:9px;color:var(--muted);letter-spacing:0.1em;margin-top:2px}
+
+    /* TOAST */
+    #toast{position:fixed;bottom:70px;left:50%;transform:translateX(-50%) translateY(8px);
+      background:var(--surface);border:1px solid var(--accent);color:var(--accent);
+      padding:6px 16px;border-radius:20px;font-size:11px;opacity:0;
+      transition:all .25s;z-index:999;pointer-events:none;white-space:nowrap}
+    #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+
+    /* GLITCH */
+    .glitch{animation:glitch .2s steps(2) 3}
+    @keyframes glitch{
+      0%{filter:hue-rotate(0deg)}33%{filter:hue-rotate(120deg);transform:translateX(-2px)}
+      66%{filter:hue-rotate(240deg);transform:translateX(2px)}100%{filter:hue-rotate(0deg)}}
+
+    /* THEMES */
+    .t-cyber{--accent:#00ff9c;--accent2:#00e5ff;--bg:#010a05;--surface:#050f08;--border:#0b2d1e}
+    .t-rose{--accent:#ff6b9d;--accent2:#ff9b6b;--bg:#0f0608;--surface:#160a0d;--border:#2d1218}
+    .t-gold{--accent:#f7c26a;--accent2:#f7e26a;--bg:#0f0900;--surface:#180e00;--border:#2d1e00}
+    .t-matrix{--accent:#00ff41;--accent2:#39ff14;--bg:#000300;--surface:#000800;--border:#003300}
+    .t-ice{--accent:#6bcfff;--accent2:#b3e5ff;--bg:#05080f;--surface:#080d18;--border:#0f1e35}
+  </style>
+</head>
+<body>
+<div id="toast"></div>
+<div id="panelOverlay" onclick="closePanel()"></div>
+
+<!-- SLIDE PANEL -->
+<div id="panel">
+  <div class="panel-header">
+    <span>⊞ HANA CONTROL</span>
+    <button class="btn" onclick="closePanel()">✕</button>
+  </div>
+
+  <!-- Device info -->
+  <div class="pb-section">
+    <div class="pb-title">◈ Device</div>
+    <div class="info-grid">
+      <div class="info-card"><div class="info-val" id="pctBatt">--</div><div class="info-lbl">BATTERY %</div></div>
+      <div class="info-card"><div class="info-val" id="pctRam">--</div><div class="info-lbl">RAM FREE</div></div>
+    </div>
+  </div>
+
+  <!-- Phone controls -->
+  <div class="pb-section">
+    <div class="pb-title">◈ Phone Control</div>
+    <button class="ctrl-btn" onclick="doAction('home')">🏠 Go Home</button>
+    <button class="ctrl-btn" onclick="doAction('back')">← Go Back</button>
+    <button class="ctrl-btn" onclick="doAction('recents')">⧉ Recent Apps</button>
+    <button class="ctrl-btn" onclick="doAction('notifications')">🔔 Notifications</button>
+    <button class="ctrl-btn" onclick="doAction('quicksettings')">⚡ Quick Settings</button>
+    <button class="ctrl-btn" onclick="doAction('screenshot')">📸 Screenshot</button>
+    <button class="ctrl-btn" onclick="doAction('lock')">🔒 Lock Screen</button>
+  </div>
+
+  <!-- Toggles -->
+  <div class="pb-section">
+    <div class="pb-title">◈ Toggles</div>
+    <div class="pb-row"><span class="pb-label">🔦 Flashlight</span>
+      <button class="toggle" id="tgFlash" onclick="toggleFlash()"></button></div>
+    <div class="pb-row"><span class="pb-label">📳 Mute</span>
+      <button class="toggle" id="tgMute" onclick="toggleMute()"></button></div>
+    <div class="pb-row"><span class="pb-label">📶 Wi-Fi</span>
+      <button class="ctrl-btn" style="width:auto;padding:4px 10px" onclick="bridge('openSettings','wifi')">Settings →</button></div>
+    <div class="pb-row"><span class="pb-label">🔵 Bluetooth</span>
+      <button class="ctrl-btn" style="width:auto;padding:4px 10px" onclick="bridge('openSettings','bluetooth')">Settings →</button></div>
+  </div>
+
+  <!-- Volume slider -->
+  <div class="pb-section">
+    <div class="pb-title">◈ Volume</div>
+    <input type="range" min="0" max="100" value="50" id="volSlider"
+      style="width:100%;accent-color:var(--accent)"
+      oninput="bridge('setVolume',this.value)"/>
+  </div>
+
+  <!-- Brightness -->
+  <div class="pb-section">
+    <div class="pb-title">◈ Brightness</div>
+    <input type="range" min="0" max="100" value="80" id="brightSlider"
+      style="width:100%;accent-color:var(--accent)"
+      oninput="bridge('setBrightness',this.value)"/>
+  </div>
+
+  <!-- AI Model -->
+  <div class="pb-section">
+    <div class="pb-title">◈ AI Model</div>
+    <select id="modelSel"><option>Loading…</option></select>
+    <button class="ctrl-btn" style="margin-top:6px" onclick="applyModel()">Apply →</button>
+  </div>
+
+  <!-- Theme -->
+  <div class="pb-section">
+    <div class="pb-title">◈ Theme</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px">
+      <button class="ctrl-btn" onclick="setTheme('')">Default</button>
+      <button class="ctrl-btn" onclick="setTheme('t-cyber')">Cyber</button>
+      <button class="ctrl-btn" onclick="setTheme('t-rose')">Rose</button>
+      <button class="ctrl-btn" onclick="setTheme('t-gold')">Gold</button>
+      <button class="ctrl-btn" onclick="setTheme('t-matrix')">Matrix</button>
+      <button class="ctrl-btn" onclick="setTheme('t-ice')">Ice</button>
+    </div>
+  </div>
+
+  <!-- Notes -->
+  <div class="pb-section">
+    <div class="pb-title">◈ Notes</div>
+    <textarea class="notes" id="notesEl" placeholder="Quick notes…"></textarea>
+    <button class="ctrl-btn" style="margin-top:5px" onclick="saveNotes()">Save →</button>
+  </div>
+
+  <!-- Open apps -->
+  <div class="pb-section">
+    <div class="pb-title">◈ Open App</div>
+    <button class="ctrl-btn" onclick="bridge('openApp','com.android.camera2')">📷 Camera</button>
+    <button class="ctrl-btn" onclick="bridge('openApp','com.android.settings')">⚙ Settings</button>
+    <button class="ctrl-btn" onclick="bridge('openApp','com.android.chrome')">🌐 Chrome</button>
+    <button class="ctrl-btn" onclick="bridge('openApp','com.google.android.youtube')">▶ YouTube</button>
+  </div>
+</div>
+
+<!-- MAIN SHELL -->
+<div class="shell" id="shell">
+  <header>
+    <div class="hl">
+      <div class="pulse" id="pulse"></div>
+      <div>
+        <div class="logo">HANA</div>
+        <div class="logo-sub">Personal AI · Local</div>
+      </div>
+    </div>
+    <span id="hstatus">starting…</span>
+    <div class="hr">
+      <button class="btn accent" onclick="openPanel()">⊞</button>
+      <button class="btn danger" onclick="clearChat()">✕</button>
+    </div>
+  </header>
+
+  <!-- Quick actions -->
+  <div class="quick-bar" id="quickBar">
+    <button class="qa" onclick="quickAsk('What can you do?')">What can you do?</button>
+    <button class="qa" onclick="quickAsk('What time is it?')">🕐 Time</button>
+    <button class="qa" onclick="quickAsk('What is my battery level?')">🔋 Battery</button>
+    <button class="qa" onclick="quickAsk('Turn on flashlight')">🔦 Flashlight</button>
+    <button class="qa" onclick="quickAsk('Show my notifications')">🔔 Notifications</button>
+    <button class="qa" onclick="quickAsk('Take a screenshot')">📸 Screenshot</button>
+    <button class="qa" onclick="quickAsk('Set volume to 50 percent')">🔊 Volume</button>
+    <button class="qa" onclick="quickAsk('Open YouTube')">▶ YouTube</button>
+    <button class="qa" onclick="promptEl.value='/help';handleInput()">/help</button>
+  </div>
+
+  <main class="chat">
+    <div id="stream"></div>
+  </main>
+
+  <footer>
+    <button id="btnMic" onclick="toggleVoice()" title="Hold to speak">🎤</button>
+    <div class="prompt-wrap">
+      <input id="prompt" type="text" placeholder="Ask Hana anything…"
+        autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"/>
+    </div>
+    <button id="btnSend" onclick="handleInput()">➤</button>
+  </footer>
+</div>
+
+<script>
+'use strict';
+
+// ── Config ────────────────────────────────────────────────
+const SERVER = 'http://127.0.0.1:3000';
+let history = [];
+let streaming = false;
+let flashOn = false, muteOn = false;
+
+// ── Native bridge helper ──────────────────────────────────
+// Calls HanaBridge Java methods from JS
+function bridge(method, ...args) {
+  if (window.HanaBridge && typeof window.HanaBridge[method] === 'function') {
+    try { return window.HanaBridge[method](...args); }
+    catch(e) { console.warn('Bridge error:', method, e); }
+  }
+  return null;
+}
+
+function hasBridge() { return !!window.HanaBridge; }
+
+// ── DOM ───────────────────────────────────────────────────
+const streamEl  = document.getElementById('stream');
+const promptEl  = document.getElementById('prompt');
+const hstatus   = document.getElementById('hstatus');
+const pulse     = document.getElementById('pulse');
+
+// ── Toast ─────────────────────────────────────────────────
+let toastTimer;
+function toast(msg, dur=2000) {
+  const el = document.getElementById('toast');
+  el.textContent = msg; el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(()=>el.classList.remove('show'), dur);
+}
+
+// ── Panel ─────────────────────────────────────────────────
+function openPanel()  {
+  document.getElementById('panel').classList.add('open');
+  document.getElementById('panelOverlay').classList.add('show');
+  refreshDeviceInfo();
+  loadModels();
+}
+function closePanel() {
+  document.getElementById('panel').classList.remove('open');
+  document.getElementById('panelOverlay').classList.remove('show');
+}
+
+function refreshDeviceInfo() {
+  if (!hasBridge()) return;
+  try {
+    const info = JSON.parse(bridge('getDeviceInfo') || '{}');
+    document.getElementById('pctBatt').textContent = (info.battery||'--') + '%';
+    document.getElementById('pctRam').textContent =
+      info.ram_free_mb ? Math.round(info.ram_free_mb/1024)+'GB' : '--';
+  } catch {}
+}
+
+// ── Theme ──────────────────────────────────────────────────
+function setTheme(cls) {
+  document.body.className = cls;
+  localStorage.setItem('hana-theme', cls);
+  toast('Theme changed');
+}
+const savedTheme = localStorage.getItem('hana-theme');
+if (savedTheme) document.body.className = savedTheme;
+
+// ── Phone actions ──────────────────────────────────────────
+function doAction(action) {
+  if (!window.HanaAccessibility) {
+    // Fall back to bridge settings
+    bridge('openSettings', action);
+    return;
+  }
+  switch(action) {
+    case 'home':          bridge('performGlobalAction','home'); break;
+    case 'back':          bridge('performGlobalAction','back'); break;
+    case 'recents':       bridge('performGlobalAction','recents'); break;
+    case 'notifications': bridge('performGlobalAction','notifications'); break;
+    case 'quicksettings': bridge('performGlobalAction','quicksettings'); break;
+    case 'screenshot':    bridge('performGlobalAction','screenshot'); break;
+    case 'lock':          bridge('performGlobalAction','lock'); break;
+  }
+  toast('Action: ' + action);
+}
+
+// ── Toggles ────────────────────────────────────────────────
+function toggleFlash() {
+  flashOn = !flashOn;
+  bridge('setFlashlight', flashOn);
+  document.getElementById('tgFlash').classList.toggle('on', flashOn);
+  toast(flashOn ? '🔦 Flashlight ON' : '🔦 Flashlight OFF');
+}
+
+function toggleMute() {
+  muteOn = !muteOn;
+  bridge('setMute', muteOn);
+  document.getElementById('tgMute').classList.toggle('on', muteOn);
+  toast(muteOn ? '📳 Muted' : '🔊 Unmuted');
+}
+
+// ── Voice input ────────────────────────────────────────────
+let recognition = null;
+let isListening = false;
+
+function toggleVoice() {
+  if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
+    toast('Voice not supported on this browser');
+    return;
+  }
+  if (isListening) {
+    recognition?.stop();
+    return;
+  }
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  recognition = new SR();
+  recognition.continuous = false;
+  recognition.interimResults = true;
+  recognition.lang = 'en-US';
+
+  recognition.onstart = () => {
+    isListening = true;
+    document.getElementById('btnMic').classList.add('listening');
+    toast('🎤 Listening…');
+  };
+  recognition.onresult = e => {
+    const transcript = Array.from(e.results)
+      .map(r => r[0].transcript).join('');
+    promptEl.value = transcript;
+    if (e.results[e.results.length-1].isFinal) {
+      recognition.stop();
+      setTimeout(handleInput, 200);
+    }
+  };
+  recognition.onend = () => {
+    isListening = false;
+    document.getElementById('btnMic').classList.remove('listening');
+  };
+  recognition.onerror = e => {
+    isListening = false;
+    document.getElementById('btnMic').classList.remove('listening');
+    toast('Voice error: ' + e.error);
+  };
+  recognition.start();
+}
+
+// ── Render markdown ────────────────────────────────────────
+function renderMd(text) {
+  return text
+    .replace(/```([\s\S]*?)```/g, '<pre><code>$1</code></pre>')
+    .replace(/`([^`\n]+)`/g, '<code>$1</code>')
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/\*(.+?)\*/g, '<em>$1</em>')
+    .replace(/^#{1,3} (.+)$/gm, '<strong>$1</strong>')
+    .replace(/\n/g, '<br>');
+}
+
+function escHtml(s) {
+  return String(s).replace(/[&<>"']/g,
+    c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function addMsg(role, html) {
+  const div = document.createElement('div');
+  div.className = 'msg';
+  div.innerHTML = `
+    <div class="badge ${role}">${role==='user'?'YOU':role==='hana'?'HANA':'SYS'}</div>
+    <div class="bubble ${role==='user'?'user':role==='sys'?'sys':''}">${html}</div>`;
+  streamEl.appendChild(div);
+  streamEl.scrollTop = streamEl.scrollHeight;
+  return div.querySelector('.bubble');
+}
+function sys(html) { addMsg('sys', html); }
+
+// ── Stream chat from server ────────────────────────────────
+async function streamChat(userText) {
+  streaming = true;
+  promptEl.disabled = true;
+  history.push({ role:'user', content: userText });
+
+  const div = document.createElement('div');
+  div.className = 'msg';
+  div.innerHTML = `<div class="badge hana">HANA</div><div class="bubble"></div>`;
+  streamEl.appendChild(div);
+  const bubble = div.querySelector('.bubble');
+  bubble.innerHTML = '<span class="cursor"></span>';
+
+  let fullText = '';
+  try {
+    const res = await fetch(`${SERVER}/api/chat`, {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ messages: history.slice(-20) }),
+    });
+    bubble.innerHTML = '';
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    while(true) {
+      const {done, value} = await reader.read();
+      if(done) break;
+      const lines = dec.decode(value).split('\n');
+      for(const line of lines) {
+        if(!line.startsWith('data: ')) continue;
+        try {
+          const d = JSON.parse(line.slice(6));
+          if(d.token) { fullText += d.token; bubble.innerHTML = renderMd(fullText); }
+          if(d.error) bubble.innerHTML = `<span style="color:var(--danger)">${escHtml(d.error)}</span>`;
+        } catch {}
+      }
+      streamEl.scrollTop = streamEl.scrollHeight;
+    }
+    bubble.innerHTML = renderMd(fullText);
+    if(fullText) {
+      history.push({role:'assistant', content:fullText});
+      // Speak response if TTS available
+      bridge('speak', fullText.replace(/<[^>]+>/g,'').slice(0, 300));
+      saveMemory();
+    }
+  } catch(e) {
+    bubble.innerHTML = `<span style="color:var(--danger)">
+      ⚠ Can't reach Hana server.<br>
+      Make sure Ollama and <code>node server.js</code> are running in Termux.
+    </span>`;
+  }
+  streaming = false;
+  promptEl.disabled = false;
+  promptEl.focus();
+  streamEl.scrollTop = streamEl.scrollHeight;
+}
+
+// ── Handle AI commands for phone control ──────────────────
+// The AI can output special commands like [ACTION:flashlight:on]
+function parseAndExecuteActions(text) {
+  const actionRegex = /\[ACTION:(\w+):([^\]]+)\]/g;
+  let match;
+  while((match = actionRegex.exec(text)) !== null) {
+    const [, action, value] = match;
+    switch(action) {
+      case 'flashlight': bridge('setFlashlight', value === 'on'); break;
+      case 'volume':     bridge('setVolume', parseInt(value)); break;
+      case 'open':       bridge('openApp', value); break;
+      case 'call':       bridge('dialNumber', value); break;
+      case 'sms':        /* handled separately */ break;
+      case 'navigate':   doAction(value); break;
+      case 'speak':      bridge('speak', value); break;
+    }
+  }
+}
+
+// ── Memory ─────────────────────────────────────────────────
+const DEVICE_ID = localStorage.getItem('hana-dev') || (() => {
+  const id = 'phone-' + Math.random().toString(36).slice(2,9);
+  localStorage.setItem('hana-dev', id); return id;
+})();
+
+async function saveMemory() {
+  try {
+    await fetch(`${SERVER}/api/memory/${DEVICE_ID}`, {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify(history.slice(-100)),
+    });
+  } catch {
+    localStorage.setItem('hana-history', JSON.stringify(history.slice(-50)));
+  }
+}
+
+async function loadMemory() {
+  try {
+    const r = await fetch(`${SERVER}/api/memory/${DEVICE_ID}`);
+    const d = await r.json();
+    if(Array.isArray(d) && d.length > 0) {
+      history = d;
+      sys(`📂 Loaded ${d.length} messages from memory.`);
+    }
+  } catch {
+    const local = localStorage.getItem('hana-history');
+    if(local) { history = JSON.parse(local); sys('📂 Loaded local memory.'); }
+  }
+}
+
+// ── Notes ──────────────────────────────────────────────────
+function saveNotes() {
+  const text = document.getElementById('notesEl').value;
+  localStorage.setItem('hana-notes', text);
+  fetch(`${SERVER}/api/notes`, {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({notes: text}),
+  }).catch(()=>{});
+  toast('Notes saved.');
+}
+document.getElementById('notesEl').value = localStorage.getItem('hana-notes') || '';
+
+// ── Model ──────────────────────────────────────────────────
+async function loadModels() {
+  try {
+    const r = await fetch(`${SERVER}/api/models`);
+    const d = await r.json();
+    const cfg = await (await fetch(`${SERVER}/api/config`)).json();
+    const sel = document.getElementById('modelSel');
+    if(d.models?.length > 0) {
+      sel.innerHTML = d.models.map(m =>
+        `<option value="${m.name}" ${m.name===cfg.model?'selected':''}>${m.name}</option>`
+      ).join('');
+    }
+  } catch {}
+}
+
+async function applyModel() {
+  const model = document.getElementById('modelSel').value;
+  await fetch(`${SERVER}/api/config`, {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({model}),
+  }).catch(()=>{});
+  toast(`Model: ${model}`);
+  closePanel();
+}
+
+// ── Slash commands ─────────────────────────────────────────
+let swStart = null;
+
+async function handleSlash(cmd) {
+  const parts = cmd.slice(1).trim().split(' ');
+  const verb = parts[0].toLowerCase();
+  const args = parts.slice(1).join(' ');
+
+  switch(verb) {
+    case 'help': return `<strong>Commands:</strong><br>
+      /time /date /calc /uuid /password /coin /roll<br>
+      /encode /decode /hash /convert /note /notes<br>
+      /theme /sysinfo /battery /wifi /bt /vol /flash<br>
+      /call /sms /open /speak /screenshot /home /back<br>
+      /notifications /remind /clear /export /weather`;
+
+    case 'time':   return `🕐 <strong>${new Date().toLocaleTimeString()}</strong>`;
+    case 'date':   return `📅 <strong>${new Date().toLocaleDateString('en-US',{weekday:'long',year:'numeric',month:'long',day:'numeric'})}</strong>`;
+
+    case 'battery': {
+      const lvl = bridge('getBatteryLevel');
+      return lvl !== null ? `🔋 Battery: <strong>${lvl}%</strong>` : '🔋 Battery info not available.';
+    }
+    case 'wifi': {
+      const info = JSON.parse(bridge('getWifiInfo')||'{}');
+      return info.ssid ? `📶 WiFi: <strong>${info.ssid}</strong><br>IP: ${info.ip}<br>Signal: ${info.rssi} dBm` : 'WiFi info unavailable.';
+    }
+    case 'bt': {
+      const devices = JSON.parse(bridge('getBluetoothDevices')||'[]');
+      if(!devices.length) return '🔵 No paired Bluetooth devices.';
+      return '🔵 Paired: ' + devices.map(d=>d.name).join(', ');
+    }
+    case 'vol': {
+      const v = parseInt(args);
+      if(!isNaN(v)) { bridge('setVolume', v); return `🔊 Volume set to ${v}%`; }
+      return `🔊 Current volume: ${bridge('getVolume')}%`;
+    }
+    case 'flash': {
+      flashOn = args === 'off' ? false : !flashOn;
+      bridge('setFlashlight', flashOn);
+      return `🔦 Flashlight ${flashOn?'ON':'OFF'}`;
+    }
+    case 'speak':
+      if(!args) return 'Usage: /speak [text]';
+      bridge('speak', args); return `🔊 Speaking: "${escHtml(args)}"`;
+
+    case 'call':
+      if(!args) return 'Usage: /call [number]';
+      bridge('dialNumber', args); return `📞 Calling ${escHtml(args)}…`;
+
+    case 'sms': {
+      const i = args.indexOf(' ');
+      if(i<0) return 'Usage: /sms [number] [message]';
+      bridge('sendSms', args.slice(0,i), args.slice(i+1));
+      return `✉ SMS sent to ${escHtml(args.slice(0,i))}`;
+    }
+    case 'open':
+      if(!args) return 'Usage: /open [package or app name]';
+      bridge('openApp', args); return `📱 Opening ${escHtml(args)}…`;
+
+    case 'screenshot':
+      doAction('screenshot'); return '📸 Screenshot taken.';
+    case 'home':
+      doAction('home'); return '🏠 Going home…';
+    case 'back':
+      doAction('back'); return '← Going back…';
+    case 'notifications':
+      doAction('notifications'); return '🔔 Opening notifications…';
+
+    case 'calc':
+      if(!args) return 'Usage: /calc [expr]';
+      try {
+        const safe = /^[\d\s\+\-\*\/\(\)\.\^%]+$/.test(args.replace(/\*\*/g,''));
+        if(!safe) return '⚠ Numbers only.';
+        const r = Function('"use strict";return('+args+')')();
+        return `🔢 <strong>${r}</strong>`;
+      } catch { return '⚠ Invalid expression.'; }
+
+    case 'uuid':   return `🆔 <code>${crypto.randomUUID()}</code>`;
+    case 'coin':   return Math.random()<.5?'🪙 <strong>HEADS</strong>':'🪙 <strong>TAILS</strong>';
+
+    case 'password': {
+      const len = Math.min(parseInt(args)||20,128);
+      const chars = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789!@#$%^&*';
+      return `🔑 <code>${Array.from(crypto.getRandomValues(new Uint8Array(len))).map(b=>chars[b%chars.length]).join('')}</code>`;
+    }
+    case 'roll': {
+      const m=(args||'1d6').match(/^(\d+)d(\d+)$/i);
+      if(!m) return 'Usage: /roll NdN';
+      const n=Math.min(+m[1],100),d=Math.min(+m[2],10000);
+      const rolls=Array.from({length:n},()=>Math.ceil(Math.random()*d));
+      return `🎲 [${rolls.join(', ')}] = <strong>${rolls.reduce((a,b)=>a+b,0)}</strong>`;
+    }
+    case 'encode':
+      if(!args) return 'Usage: /encode [text]';
+      return `🔒 <code>${btoa(unescape(encodeURIComponent(args)))}</code>`;
+    case 'decode':
+      if(!args) return 'Usage: /decode [base64]';
+      try { return `🔓 <code>${decodeURIComponent(escape(atob(args)))}</code>`; }
+      catch { return '⚠ Invalid Base64.'; }
+
+    case 'convert': {
+      const p=args.split(' ');
+      if(p.length<3) return 'Usage: /convert [val] [from] [to]';
+      const v=parseFloat(p[0]),fr=p[1].toLowerCase(),to=p[2].toLowerCase();
+      const map={'km-miles':v=>v*.621371,'miles-km':v=>v*1.60934,'kg-lbs':v=>v*2.20462,
+        'lbs-kg':v=>v*.453592,'c-f':v=>v*9/5+32,'f-c':v=>(v-32)*5/9,'m-ft':v=>v*3.28084,'ft-m':v=>v*.3048};
+      const fn=map[`${fr}-${to}`];
+      if(!fn) return `⚠ No converter for ${fr}→${to}`;
+      return `🔄 ${v} ${fr} = <strong>${fn(v).toFixed(4)} ${to}</strong>`;
+    }
+    case 'note':
+      if(!args) return 'Usage: /note [text]';
+      const n=document.getElementById('notesEl');
+      n.value+=(n.value?'\n':'')+`[${new Date().toLocaleTimeString()}] ${args}`;
+      saveNotes(); return `📝 Saved: "${escHtml(args)}"`;
+
+    case 'notes':
+      const nv=document.getElementById('notesEl').value;
+      return nv?`<pre>${escHtml(nv)}</pre>`:'No notes yet.';
+
+    case 'sysinfo': {
+      let s=`Browser: ${navigator.userAgent.split(' ').slice(-1)[0]}<br>`;
+      if(hasBridge()) {
+        const info=JSON.parse(bridge('getDeviceInfo')||'{}');
+        s+=`Device: ${info.manufacturer} ${info.model}<br>Android: ${info.android}<br>Battery: ${info.battery}%<br>RAM free: ${info.ram_free_mb}MB`;
+      }
+      return s;
+    }
+    case 'remind': {
+      if(!args) return 'Usage: /remind [Nm] [message]  e.g. /remind 5m call mom';
+      const match=args.match(/^(\d+)m\s+(.+)/);
+      if(match) {
+        const mins=parseInt(match[1]),msg=match[2];
+        sys(`⏰ Reminder in ${mins}min`);
+        setTimeout(()=>{
+          sys(`🔔 <strong>${escHtml(msg)}</strong>`);
+          bridge('speak','Reminder: '+msg);
+          bridge('vibrate',500);
+        }, mins*60000);
+        return null;
+      }
+      return 'Usage: /remind [Nm] [message]';
+    }
+    case 'timer': {
+      const s=parseInt(args);
+      if(!s) return 'Usage: /timer [seconds]';
+      sys(`⏱ Timer: ${s}s`);
+      setTimeout(()=>{
+        sys(`🔔 <strong>Timer done!</strong>`);
+        bridge('vibrate',800);
+        bridge('speak','Timer done');
+      }, s*1000);
+      return null;
+    }
+    case 'stopwatch':
+      if(!swStart) { swStart=Date.now(); return '⏱ Stopwatch started.'; }
+      else { const e=((Date.now()-swStart)/1000).toFixed(2); swStart=null; return `⏱ <strong>${e}s</strong>`; }
+
+    case 'clear': streamEl.innerHTML=''; history=[]; return null;
+    case 'export':
+      const blob=new Blob([JSON.stringify(history,null,2)],{type:'application/json'});
+      const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
+      a.download='hana-memory.json'; a.click(); return null;
+
+    case 'theme':
+      if(!args) return 'Themes: (none) cyber rose gold matrix ice';
+      setTheme(args==='default'?'':'t-'+args); return null;
+
+    case 'weather':
+      if(!args) return 'Usage: /weather [city]';
+      try {
+        const r=await fetch(`https://wttr.in/${encodeURIComponent(args)}?format=3`);
+        return `🌤 ${escHtml((await r.text()).trim())}`;
+      } catch { return '⚠ Weather unavailable.'; }
+
+    default:
+      return `⚠ Unknown: <code>/${verb}</code> — /help for list`;
+  }
+}
+
+// ── Main input handler ─────────────────────────────────────
+async function handleInput() {
+  const raw = promptEl.value.trim();
+  if(!raw || streaming) return;
+  promptEl.value = '';
+
+  if(raw.startsWith('/')) {
+    addMsg('user', escHtml(raw));
+    const r = await handleSlash(raw);
+    if(r) addMsg('hana', r);
+    return;
+  }
+
+  // Check if message is a phone control command
+  const phoneCmd = detectPhoneCommand(raw);
+  if(phoneCmd) {
+    addMsg('user', escHtml(raw));
+    executePhoneCommand(phoneCmd, raw);
+    return;
+  }
+
+  addMsg('user', escHtml(raw));
+  await streamChat(raw);
+}
+
+// ── Natural language phone control ─────────────────────────
+function detectPhoneCommand(text) {
+  const t = text.toLowerCase();
+  if(t.match(/turn (on|off|up|down)|open|call|send|set volume|flashlight|screenshot|go (home|back)/)) {
+    return 'phone';
+  }
+  return null;
+}
+
+function executePhoneCommand(type, text) {
+  const t = text.toLowerCase();
+  // These run immediately AND also go to the AI for response
+  if(t.includes('flashlight')) { toggleFlash(); }
+  if(t.includes('screenshot')) { doAction('screenshot'); }
+  if(t.includes('go home') || t.includes('home screen')) { doAction('home'); }
+  if(t.includes('go back')) { doAction('back'); }
+  if(t.match(/volume.*(\d+)/)) {
+    const v = t.match(/(\d+)/)?.[1];
+    if(v) bridge('setVolume', parseInt(v));
+  }
+  // Also ask the AI to respond
+  streamChat(text);
+}
+
+// ── Quick ask ──────────────────────────────────────────────
+function quickAsk(text) {
+  promptEl.value = text;
+  handleInput();
+}
+
+// ── Clear ──────────────────────────────────────────────────
+function clearChat() { streamEl.innerHTML=''; history=[]; toast('Cleared.'); }
+
+// ── Ping server ────────────────────────────────────────────
+async function ping() {
+  try {
+    const r = await fetch(`${SERVER}/api/ping`);
+    const d = await r.json();
+    hstatus.textContent = d.model + ' · online';
+    pulse.style.background = 'var(--green)';
+    return true;
+  } catch {
+    hstatus.textContent = 'server offline';
+    pulse.style.background = 'var(--danger)';
+    return false;
+  }
+}
+
+// ── Easter eggs ────────────────────────────────────────────
+const konami = ['ArrowUp','ArrowUp','ArrowDown','ArrowDown','ArrowLeft','ArrowRight','ArrowLeft','ArrowRight','b','a'];
+const kbuf = [];
+document.addEventListener('keydown', e => {
+  kbuf.push(e.key); if(kbuf.length>12) kbuf.shift();
+  if(konami.every((k,i)=>kbuf[kbuf.length-konami.length+i]?.toLowerCase()===k.toLowerCase())) {
+    document.getElementById('shell').classList.add('glitch');
+    setTimeout(()=>document.getElementById('shell').classList.remove('glitch'),800);
+    sys('☠ <strong>KONAMI ACTIVATED.</strong> Hana sees all.');
+    kbuf.length=0;
+  }
+});
+promptEl.addEventListener('input', () => {
+  if(promptEl.value.toLowerCase().endsWith('hana hana hana')) {
+    sys('💫 <strong>You called my name three times.</strong> I\'m always here.');
+    bridge('vibrate', 200);
+    bridge('speak', "Yes? I'm here.");
+  }
+});
+
+// ── Input enter ────────────────────────────────────────────
+promptEl.addEventListener('keydown', e => {
+  if(e.key==='Enter') { e.preventDefault(); handleInput(); }
+});
+
+// ── Boot ───────────────────────────────────────────────────
+async function boot() {
+  sys('⬡ HANA v4.0 — Personal AI OS');
+
+  if(hasBridge()) {
+    sys('✓ Native Android bridge active. Full phone control enabled.');
+    const info = JSON.parse(bridge('getDeviceInfo')||'{}');
+    if(info.model) sys(`📱 Running on: ${info.manufacturer} ${info.model} · Android ${info.android}`);
+  } else {
+    sys('ℹ Running in browser mode (no native bridge).');
+  }
+
+  const online = await ping();
+  if(online) {
+    sys('✓ AI server online.');
+    await loadMemory();
+  } else {
+    sys(`⚠ <strong>AI server offline.</strong><br>Open Termux and run:<br><code>ollama serve &</code><br><code>cd ~/hana && node server.js</code>`);
+  }
+
+  sys('Ready. Talk to Hana or use the ⊞ panel for phone controls.');
+  bridge('speak', 'Hana is ready.');
+}
+
+boot();
+setInterval(ping, 30000);
+</script>
+</body>
+</html>
